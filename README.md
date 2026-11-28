@@ -52,6 +52,8 @@ Di-dex dengan d8 (min API 24), berjalan di sandbox plugin aplikasi.
 - Reader: halaman dari `lms.imgsvr.my.id`
 - Catatan: situs menanam **honeypot trap** (`/comic/honeypot-trap-*` yang mengarah ke `/api/honeypot/trap`, memban IP pengunjung) — parser memfilter slug ini sehingga tidak pernah dikunjungi
 
+**Voratoon** — dengan Usagi versi Cronet hybrid (PR yeweroooo/Usagi#1), semua request ke domain `voratoon.*` otomatis lewat Cronet (Chrome network stack) sehingga tidak terdeteksi bot Cloudflare. Plugin tidak perlu diubah — cukup pakai `context.httpClient` seperti biasa, dan cookie `cf_clearance` otomatis di-share via CookieJar app.
+
 **Voratoon** (portal `voratoon.id`, mirror web aktif `13.voratoon.com` / `voratoon.co`; `v3.voratoon.com` redirect ke `13`) adalah penerus backend Komikcast. API JSON di `api.voratoon.com` kini mengenkripsi seluruh respons (`{"encrypted":"v1.<iv>.<ct>.<hmac>"}`, key server-side) sehingga tidak bisa dipakai plugin — parser scraping frontend web Next.js yang fully server-rendered. Didukung:
 - Browse + **search** (`/browse?q=`) dan **filter lengkap**: 48 genre (multi-genre, `genre=action,fantasy`), status (ongoing/completed/hiatus/cancelled), format (manga/manhwa/manhua/mangatoon), tipe **Project/Mirror**, tag **Anime Adaptation**
 - Sort: latest update (default), new series, bookmark, popular, rating, A–Z

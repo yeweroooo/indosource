@@ -40,6 +40,11 @@ import java.util.Locale
  * Voratoon (portal https://voratoon.id — live web mirrors: 13.voratoon.com,
  * voratoon.co; v3.voratoon.com 301-redirects to 13).
  *
+ * NOTE: Pada Usagi dengan Cronet hybrid (branch cronet-hybrid-voratoon), request
+ * ke domain voratoon.* otomatis di-route lewat CronetEngine (Chrome network stack)
+ * via CronetInterceptor di app — plugin tidak perlu ubah apa-apa karena pakai
+ * context.httpClient yang sama. cf_clearance cookie di-share via CookieJar.
+ *
  * The JSON API at api.voratoon.com now encrypts every response envelope
  * ({"encrypted":"v1.<iv>.<ct>.<hmac>"} + x-payload-encrypted: v1 header) with a
  * key that only lives server-side, so the API is unusable from a plugin. The
