@@ -15,7 +15,6 @@ public enum class MangaParserSource(
     SHINIGAMI("Shinigami", "id", ContentType.MANGA, false),
     KIRYUU("Kiryuu", "id", ContentType.MANGA, false),
     APKOMIK("APKOMIK", "id", ContentType.MANGA, false),
-    VORATOON("Voratoon", "id", ContentType.MANGA, false),
     IKIRU("IKIRU", "id", ContentType.MANGA, false),
     COSMICTOONS("Cosmic Toons", "id", ContentType.MANGA, false),
     WESTMANGA("Westmanga", "id", ContentType.MANGA, false),

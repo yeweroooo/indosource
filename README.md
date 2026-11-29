@@ -2,7 +2,7 @@
 
 Plugin sumber manga Indonesia untuk aplikasi baca manga **Usagi** (dan aplikasi berbasis Kotatsu).
 
-Satu file `indosource.jar` berisi **12 sumber**:
+Satu file `indosource.jar` berisi **11 sumber**:
 
 | Sumber | Domain utama | Teknik |
 |---|---|---|
@@ -10,7 +10,6 @@ Satu file `indosource.jar` berisi **12 sumber**:
 | Shinigami | s1.shinigami.mx | JSON API (api.shinigami.io/v1) |
 | Kiryuu | v7.kiryuu.to | HTML + admin-ajax |
 | APKOMIK | 01.apkomik.com | HTML (themesia mangastream) |
-| Voratoon | 13.voratoon.com | HTML SSR (web frontend; API terenkripsi) |
 | IKIRU | 09.ikiru.wtf | JSON API + HTML |
 | Cosmic Toons | cdncid.csmcscns.id | JSON API + token-minted images |
 | Westmanga | v1.westmanga.top | JSON API same-origin + X-WM-Visit token (visit-token) |
@@ -26,7 +25,7 @@ Format plugin: **dual-format** agar kompatibel dengan semua versi app Usagi:
 Struktur source:
 - `src/` — parser tsuki-style (package `org.koitharu.kotatsu.parsers.site.id`)
 - `src-legacy/` — parser org.koitharu-style (package `...site.id.legacy`)
-- `plugin/tsuki/` + `plugin/legacy/` — enum `MangaParserSource` + `MangaParserFactoryKt` (12 sumber)
+- `plugin/tsuki/` + `plugin/legacy/` — enum `MangaParserSource` + `MangaParserFactoryKt` (11 sumber)
 
 Di-dex dengan d8 (min API 24), berjalan di sandbox plugin aplikasi.
 
@@ -52,13 +51,7 @@ Di-dex dengan d8 (min API 24), berjalan di sandbox plugin aplikasi.
 - Reader: halaman dari `lms.imgsvr.my.id`
 - Catatan: situs menanam **honeypot trap** (`/comic/honeypot-trap-*` yang mengarah ke `/api/honeypot/trap`, memban IP pengunjung) — parser memfilter slug ini sehingga tidak pernah dikunjungi
 
-**Voratoon** — dengan Usagi versi Cronet hybrid (PR yeweroooo/Usagi#1), semua request ke domain `voratoon.*` otomatis lewat Cronet (Chrome network stack) sehingga tidak terdeteksi bot Cloudflare. Plugin tidak perlu diubah — cukup pakai `context.httpClient` seperti biasa, dan cookie `cf_clearance` otomatis di-share via CookieJar app.
 
-**Voratoon** (portal `voratoon.id`, mirror web aktif `13.voratoon.com` / `voratoon.co`; `v3.voratoon.com` redirect ke `13`) adalah penerus backend Komikcast. API JSON di `api.voratoon.com` kini mengenkripsi seluruh respons (`{"encrypted":"v1.<iv>.<ct>.<hmac>"}`, key server-side) sehingga tidak bisa dipakai plugin — parser scraping frontend web Next.js yang fully server-rendered. Didukung:
-- Browse + **search** (`/browse?q=`) dan **filter lengkap**: 48 genre (multi-genre, `genre=action,fantasy`), status (ongoing/completed/hiatus/cancelled), format (manga/manhwa/manhua/mangatoon), tipe **Project/Mirror**, tag **Anime Adaptation**
-- Sort: latest update (default), new series, bookmark, popular, rating, A–Z
-- Detail: `/series/{slug}` — judul alternatif, sinopsis, status, rating, genre, author, daftar chapter lengkap (di-sort ascending)
-- Reader: `/series/{slug}/chapter/{n}` — halaman dari `cdn.voratoon.com` (wajib Referer web), cover dari `cvr.voratoon.id` (URL presigned)
 
 ---
 
@@ -108,7 +101,7 @@ Catatan: beberapa situs butuh koneksi internet normal dari Indonesia (beberapa d
 1. **Tidak ada akses ke data pribadi.** Plugin hanya membaca halaman web / API publik situs manga. Tidak ada permission Android tambahan selain internet, tidak ada telemetri, tidak ada tracker, tidak ada akses file/telepon/kontak.
 2. **Kode sumber terbuka.** Seluruh kode parser ada di folder [`src/`](src/) — siapa pun bisa mengauditnya.
 3. **Rilis transparan.** File `indosource.jar` di setiap Release dibuat dari kode di `src/` (Kotlin → fat jar → dex dengan d8). Tidak ada binary tersembunyi.
-4. **Jaringan hanya ke situs sumber.** Semua request hanya ke domain yang tercantum di tabel di atas beserta CDN gambarnya (sv1.imgkc1.my.id, cdn.uqni.net, cdnap.site, data.cdnesia.my.id, v1.westmanga.top, api.ainzscans01.com, yuucdn.com, cdn.voratoon.com, cvr.voratoon.id, lms.imgsvr.my.id, cdn.shinigami.gg, api.shinigami.io, dll). Tidak ada domain lain.
+4. **Jaringan hanya ke situs sumber.** Semua request hanya ke domain yang tercantum di tabel di atas beserta CDN gambarnya (sv1.imgkc1.my.id, cdn.uqni.net, cdnap.site, data.cdnesia.my.id, v1.westmanga.top, api.ainzscans01.com, yuucdn.com, lms.imgsvr.my.id, cdn.shinigami.gg, api.shinigami.io, dll). Tidak ada domain lain.
 5. **Berjalan di sandbox plugin.** Jar dimuat lewat PluginClassLoader aplikasi sebagai plugin, bukan aplikasi mandiri; aplikasi yang mengatur batasannya.
 
 Tetap jaga keamananmu: **hanya install dari repo ini** (release resmi), jangan install jar yang dibagikan orang lain di sembarang tempat.
@@ -219,7 +212,7 @@ Verifikasi cepat dengan jadx:
 
 ```
 jadx -d /tmp/verify indosource.jar
-grep -r "VORATOON" /tmp/verify/sources/tsuki/model/MangaParserSource.java   # enum ada
+grep -r "SHINIGAMI" /tmp/verify/sources/tsuki/model/MangaParserSource.java   # enum ada
 grep -n "newParser" /tmp/verify/sources/tsuki/MangaParserFactoryKt.java     # factory ada
 ```
 
