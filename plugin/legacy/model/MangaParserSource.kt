@@ -21,6 +21,7 @@ public enum class MangaParserSource(
     WESTMANGA("Westmanga", "id", ContentType.MANGA, false),
     AINZSCANS("Ainz Scans", "id", ContentType.MANGA, false),
     LUMOSKOMIK("LumosKomik", "id", ContentType.MANGA, false),
-    MANGADEX("MangaDex", "all", ContentType.MANGA, false),
     ASURASCANS("Asura Scans", "en", ContentType.MANGA, false),
+    MANHWAINDO("ManhwaIndo", "id", ContentType.MANGA, false),
+    SEKTEKOMIK("SekteKomik", "id", ContentType.MANGA, false),
 }
