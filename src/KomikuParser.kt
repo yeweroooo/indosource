@@ -1,0 +1,560 @@
+package org.koitharu.kotatsu.parsers.site.id
+
+import okhttp3.Headers
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
+import okhttp3.Request
+import okhttp3.Response
+import org.jsoup.HttpStatusException
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import tsuki.MangaLoaderContext
+import tsuki.config.ConfigKey
+import tsuki.core.PagedMangaParser
+import tsuki.model.ContentRating
+import tsuki.model.ContentType
+import tsuki.model.Manga
+import tsuki.model.MangaChapter
+import tsuki.model.MangaListFilter
+import tsuki.model.MangaListFilterCapabilities
+import tsuki.model.MangaListFilterOptions
+import tsuki.model.MangaPage
+import tsuki.model.MangaParserSource
+import tsuki.model.MangaSource
+import tsuki.model.MangaState
+import tsuki.model.MangaTag
+import tsuki.model.RATING_UNKNOWN
+import tsuki.model.SortOrder
+import tsuki.network.CommonHeaders
+import tsuki.util.attrAsAbsoluteUrl
+import tsuki.util.attrOrNull
+import tsuki.util.await
+import tsuki.util.generateUid
+import tsuki.util.parseHtml
+import tsuki.util.textOrNull
+import tsuki.util.toAbsoluteUrl
+import tsuki.util.toRelativeUrl
+import java.util.EnumSet
+import java.util.Locale
+
+/**
+ * Parser for Komiku (https://komiku.org).
+ *
+ * Server-rendered site (Komikindo-style theme):
+ *  - Browse:  /pustaka/?tipe={manga|manhua|manhwa}&genre={slug}&status={ongoing|end}&orderby={modified|date|rand|title}&page=N
+ *  - Search:  https://api.komiku.org/?s={query}  -> HTML fragment of div.bge cards (single page)
+ *  - Details: /manga/{slug}/  (chapters in table#Daftar_Chapter, no pagination)
+ *  - Reader:  /{slug}-chapter-{N}/  (images in div#Baca_Komik, ordered by img id attribute)
+ */
+public class KomikuParser(
+    context: MangaLoaderContext,
+) : PagedMangaParser(
+    context = context,
+    source = MangaParserSource.KOMIKU,
+    pageSize = 24,
+) {
+    override val configKeyDomain: ConfigKey.Domain = ConfigKey.Domain(
+        "komiku.org",
+    )
+
+    override val availableSortOrders: Set<SortOrder> = EnumSet.of(
+        SortOrder.UPDATED,
+        SortOrder.POPULARITY,
+        SortOrder.ALPHABETICAL,
+        SortOrder.NEWEST,
+        SortOrder.RATING,
+        SortOrder.RELEVANCE,
+    )
+
+    override val filterCapabilities: MangaListFilterCapabilities = MangaListFilterCapabilities(
+        isMultipleTagsSupported = true,
+        isSearchSupported = true,
+        isSearchWithFiltersSupported = true,
+    )
+
+    override fun onCreateConfig(keys: MutableCollection<ConfigKey<*>>) {
+        super.onCreateConfig(keys)
+        keys.add(userAgentKey)
+    }
+
+    override fun getRequestHeaders(): Headers = Headers.Builder()
+        .add(CommonHeaders.USER_AGENT, config[userAgentKey])
+        .add(CommonHeaders.REFERER, baseUrl())
+        .add(CommonHeaders.ACCEPT_LANGUAGE, "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7")
+        .build()
+
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        if (request.url.host.endsWith(domain, ignoreCase = true)) {
+            return chain.proceed(
+                request.newBuilder()
+                    .header(CommonHeaders.SEC_FETCH_DEST, "document")
+                    .header(CommonHeaders.SEC_FETCH_MODE, "navigate")
+                    .header(CommonHeaders.SEC_FETCH_SITE, "same-origin")
+                    .header(CommonHeaders.UPGRADE_INSECURE_REQUESTS, "1")
+                    .build(),
+            )
+        }
+        return chain.proceed(request)
+    }
+
+    override suspend fun getListPage(
+        page: Int,
+        order: SortOrder,
+        filter: MangaListFilter,
+    ): List<Manga> {
+        val list = if (filter.query.isNullOrBlank()) {
+            getBrowseList(page, order, filter)
+        } else {
+            // The search API returns a single HTML fragment (no pagination).
+            if (page > 1) emptyList() else getSearchList(filter.query!!)
+        }
+        return list.distinctBy { it.url }
+    }
+
+    override suspend fun getDetails(manga: Manga): Manga {
+        val mangaUrl = manga.url.toAbsoluteUrl(domain).substringBefore("?").removeSuffix("/")
+        val document = getHtml(mangaUrl, documentHeaders(mangaUrl))
+
+        val title = document.selectFirst("h1")
+            ?.textOrNull()
+            ?.takeIf(String::isNotBlank)
+            ?: manga.title
+        val tags = parseDetailTags(document)
+        val description = document.selectFirst("p.desc")?.textOrNull()
+            ?: document.selectFirst(".sinopsis")?.textOrNull()
+        val coverUrl = document.selectFirst("div.thumb img, img.lazy, .cover img")
+            ?.let(::imageFromElement)
+            ?: manga.coverUrl
+        val state = parseState(document.select("div.infox .spe span")
+            .firstOrNull { it.text().contains("Status", ignoreCase = true) }
+            ?.text())
+        val chapters = document.select(CHAPTER_SELECTOR)
+            .mapNotNull(::chapterFromElement)
+            .sortedBy { it.number }
+
+        return manga.copy(
+            title = title,
+            altTitles = manga.altTitles,
+            rating = manga.rating,
+            contentRating = sourceContentRating,
+            coverUrl = coverUrl,
+            largeCoverUrl = coverUrl,
+            tags = tags.ifEmpty { manga.tags },
+            state = state ?: manga.state,
+            authors = emptySet(),
+            description = description ?: manga.description,
+            chapters = chapters,
+        )
+    }
+
+    override suspend fun getPages(chapter: MangaChapter): List<MangaPage> {
+        val chapterUrl = chapter.url.toAbsoluteUrl(domain)
+        val document = getHtml(chapterUrl, documentHeaders(chapterUrl))
+        // Images carry a numeric id attribute that defines the reading order.
+        val images = document.select(PAGE_IMAGE_SELECTOR)
+            .mapNotNull { img ->
+                val url = imageFromElement(img) ?: return@mapNotNull null
+                val order = img.attr("id").toIntOrNull() ?: Int.MAX_VALUE
+                order to url
+            }
+            .sortedBy { it.first }
+            .map { it.second }
+            .filter(::isLikelyPageImage)
+            .distinct()
+
+        return images.mapIndexed { index, url ->
+            MangaPage(
+                id = generateUid(source, "${chapter.url}#$index:$url"),
+                url = url,
+                preview = url,
+                source = source,
+            )
+        }
+    }
+
+    override suspend fun getPageUrl(page: MangaPage): String = page.url.toAbsoluteUrl(domain)
+
+    @Volatile
+    private var cachedRemoteTags: Set<MangaTag>? = null
+
+    override suspend fun getFilterOptions(): MangaListFilterOptions {
+        val cached = cachedRemoteTags
+        val tags = cached ?: fetchRemoteGenres().also { if (it.isNotEmpty()) cachedRemoteTags = it }
+        return MangaListFilterOptions(
+            availableTags = tags.ifEmpty { fallbackTags() },
+            availableStates = EnumSet.of(
+                MangaState.ONGOING,
+                MangaState.FINISHED,
+            ),
+            availableContentTypes = EnumSet.of(
+                ContentType.MANGA,
+                ContentType.MANHUA,
+                ContentType.MANHWA,
+            ),
+            availableContentRating = EnumSet.of(ContentRating.SAFE, ContentRating.SUGGESTIVE),
+            availableLocales = setOf(Locale("id")),
+        )
+    }
+
+    override suspend fun resolveLink(link: HttpUrl): Manga? {
+        if (!link.host.endsWith(domain, ignoreCase = true)) return null
+        val segments = link.pathSegments.filter(String::isNotBlank)
+        if (segments.size != 2 || segments.first() != MANGA_PATH) return null
+
+        val relativeUrl = "/$MANGA_PATH/${segments[1]}/"
+        val seed = Manga(
+            id = generateUid(source, relativeUrl),
+            title = titleFromUrl(relativeUrl),
+            altTitles = emptySet(),
+            url = relativeUrl,
+            publicUrl = relativeUrl.toAbsoluteUrl(domain),
+            rating = RATING_UNKNOWN,
+            contentRating = sourceContentRating,
+            coverUrl = null,
+            tags = emptySet(),
+            state = null,
+            authors = emptySet(),
+            source = source,
+        )
+        return getDetails(seed)
+    }
+
+    private suspend fun getBrowseList(page: Int, order: SortOrder, filter: MangaListFilter): List<Manga> {
+        val url = browseUrl(page, order, filter)
+        return parseMangaList(getHtml(url, documentHeaders(url)))
+    }
+
+    private suspend fun getSearchList(query: String): List<Manga> {
+        val url = searchApiUrl(query)
+        return parseSearchList(getHtml(url, documentHeaders(baseUrl())))
+    }
+
+    private fun browseUrl(page: Int, order: SortOrder, filter: MangaListFilter): String {
+        val builder = "${baseUrl()}pustaka/".toHttpUrl().newBuilder()
+            .addQueryParameter("orderby", orderByQuery(order))
+            .addQueryParameter("page", page.toString())
+
+        filter.types.firstNotNullOfOrNull(::typeToSite)
+            ?.let { builder.addQueryParameter("tipe", it) }
+        filter.states.firstNotNullOfOrNull(::stateToSite)
+            ?.let { builder.addQueryParameter("status", it) }
+        filter.tags.forEach { tag ->
+            builder.addQueryParameter("genre", tag.key)
+        }
+        return builder.build().toString()
+    }
+
+    private fun searchApiUrl(query: String): String {
+        return "https://$API_HOST/".toHttpUrl().newBuilder()
+            .addQueryParameter("s", query)
+            .build()
+            .toString()
+    }
+
+    private fun orderByQuery(order: SortOrder): String = when (order) {
+        SortOrder.UPDATED -> "modified"
+        SortOrder.NEWEST -> "date"
+        SortOrder.ALPHABETICAL -> "title"
+        SortOrder.POPULARITY -> "popular"
+        SortOrder.RATING -> "rating"
+        SortOrder.RELEVANCE -> "modified"
+        else -> "modified"
+    }
+
+    private fun stateToSite(state: MangaState): String? = when (state) {
+        MangaState.ONGOING -> "ongoing"
+        MangaState.FINISHED -> "end"
+        else -> null
+    }
+
+    private fun typeToSite(type: ContentType): String? = when (type) {
+        ContentType.MANGA -> "manga"
+        ContentType.MANHUA -> "manhua"
+        ContentType.MANHWA -> "manhwa"
+        else -> null
+    }
+
+    private fun parseMangaList(document: Document): List<Manga> {
+        return document.select(MANGA_LIST_SELECTOR).mapNotNull(::parseMangaCard)
+    }
+
+    private fun parseSearchList(document: Document): List<Manga> {
+        return document.select(SEARCH_CARD_SELECTOR).mapNotNull { card ->
+            val link = card.selectFirst("h3 a[href]") ?: return@mapNotNull null
+            val relativeUrl = mangaRelativeUrl(link.attr("href")) ?: return@mapNotNull null
+            val title = link.textOrNull() ?: titleFromUrl(relativeUrl)
+            Manga(
+                id = generateUid(source, relativeUrl),
+                title = title,
+                altTitles = emptySet(),
+                url = relativeUrl,
+                publicUrl = relativeUrl.toAbsoluteUrl(domain),
+                rating = RATING_UNKNOWN,
+                contentRating = sourceContentRating,
+                coverUrl = card.selectFirst("img")?.let(::imageFromElement),
+                tags = emptySet(),
+                state = null,
+                authors = emptySet(),
+                source = source,
+            )
+        }
+    }
+
+    private fun parseMangaCard(element: Element): Manga? {
+        val linkElement = element.selectFirst("h3 a[href]")
+            ?: element.select("a[href]").firstOrNull { mangaRelativeUrl(it.attr("href")) != null }
+            ?: return null
+        val relativeUrl = mangaRelativeUrl(linkElement.attr("href")) ?: return null
+
+        val title = linkElement.textOrNull()
+            ?: element.selectFirst("img")?.attrOrNull("alt")
+            ?: titleFromUrl(relativeUrl)
+        val cover = element.selectFirst("img")?.let(::imageFromElement)
+
+        return Manga(
+            id = generateUid(source, relativeUrl),
+            title = title,
+            altTitles = emptySet(),
+            url = relativeUrl,
+            publicUrl = relativeUrl.toAbsoluteUrl(domain),
+            rating = RATING_UNKNOWN,
+            contentRating = sourceContentRating,
+            coverUrl = cover,
+            tags = emptySet(),
+            state = null,
+            authors = emptySet(),
+            source = source,
+        )
+    }
+
+    private fun chapterFromElement(element: Element): MangaChapter? {
+        val link = element.selectFirst("a[href]") ?: return null
+        val absoluteUrl = link.attrAsAbsoluteUrl("href") ?: return null
+        // Chapter pages live at the site root: /{slug}-chapter-{N}/
+        val relativeUrl = absoluteUrl.substringBefore("?").toRelativeUrl(domain)
+        val title = link.textOrNull() ?: titleFromUrl(relativeUrl)
+        val number = parseChapterNumber(relativeUrl, title)
+
+        return MangaChapter(
+            id = generateUid(source, relativeUrl),
+            title = title,
+            number = number,
+            volume = 0,
+            url = relativeUrl,
+            scanlator = null,
+            uploadDate = 0L,
+            branch = null,
+            source = source,
+        )
+    }
+
+    private fun parseDetailTags(document: Document): Set<MangaTag> = buildSet {
+        document.select("a[href^='/genre/'], a[href*='/genre/']").forEach { a ->
+            val title = a.text().trim().takeIf(String::isNotEmpty) ?: return@forEach
+            val key = a.attr("href")
+                .substringAfter("/genre/")
+                .substringBefore('/')
+                .substringBefore('?')
+                .takeIf(String::isNotBlank)
+                ?: title.slugify()
+            add(MangaTag(title, key, source))
+        }
+    }
+
+    private fun parseState(raw: String?): MangaState? {
+        val normalized = raw?.lowercase(Locale.ROOT)?.filter { it.isLetterOrDigit() || it.isWhitespace() }?.trim()
+            ?: return null
+        return when {
+            normalized.contains("ongoing") || normalized.contains("berjalan") -> MangaState.ONGOING
+            normalized.contains("end") || normalized.contains("complete") || normalized.contains("finished") || normalized.contains("tamat") -> MangaState.FINISHED
+            normalized.contains("hiatus") || normalized.contains("pause") || normalized.contains("hold") -> MangaState.PAUSED
+            normalized.contains("cancel") || normalized.contains("dropped") -> MangaState.ABANDONED
+            else -> null
+        }
+    }
+
+    private fun parseChapterNumber(url: String, title: String): Float {
+        URL_CHAPTER_NUMBER_REGEX.find(url)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { return it }
+        return CHAPTER_NUMBER_REGEX.find(title)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toFloatOrNull()
+            ?: 0f
+    }
+
+    private fun imageFromElement(image: Element): String? {
+        for (attribute in IMAGE_ATTRIBUTES) {
+            val raw = image.attrOrNull(attribute) ?: continue
+            if (raw.startsWith("data:", ignoreCase = true)) continue
+            val src = if (attribute.contains("srcset", ignoreCase = true)) {
+                bestFromSrcSet(raw, image.baseUri())
+            } else {
+                resolveUrl(raw, image.baseUri())
+            }
+            if (!src.isNullOrBlank()) return src
+        }
+        return null
+    }
+
+    private fun bestFromSrcSet(srcSet: String, baseUri: String): String? {
+        return srcSet.split(',')
+            .mapNotNull { candidate ->
+                val parts = candidate.trim().split(WHITESPACE_REGEX, limit = 2)
+                val url = parts.firstOrNull()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val weight = parts.getOrNull(1)?.filter { it.isDigit() || it == '.' }?.toFloatOrNull() ?: 0f
+                resolveUrl(url, baseUri)?.let { it to weight }
+            }
+            .maxByOrNull { it.second }
+            ?.first
+    }
+
+    private fun resolveUrl(raw: String, baseUri: String): String? {
+        val clean = raw.trim().substringBefore(' ').takeIf(String::isNotBlank) ?: return null
+        if (clean.startsWith("data:", ignoreCase = true)) return null
+        if (clean.startsWith("//")) return "https:$clean"
+        val base = baseUri.toHttpUrlOrNull()
+        return base?.resolve(clean)?.toString()
+            ?: clean.toHttpUrlOrNull()?.toString()
+            ?: clean.takeIf { it.startsWith("http", ignoreCase = true) }
+    }
+
+    private fun isLikelyPageImage(url: String): Boolean {
+        val lower = url.lowercase(Locale.ROOT)
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+        if (lower.contains("banner") || lower.contains("logo") || lower.contains("avatar") || lower.contains("ads")) {
+            return false
+        }
+        return true
+    }
+
+    private fun mangaRelativeUrl(url: String): String? {
+        // Card links are relative (/manga/{slug}/); HttpUrl.parse cannot handle
+        // relative URLs, so split the path manually.
+        val path = url.substringBefore('?').substringBefore('#')
+        val segments = path.split('/').filter(String::isNotBlank)
+        if (segments.size != 2 || segments.first() != MANGA_PATH) return null
+        return "/$MANGA_PATH/${segments[1]}/"
+    }
+
+    private fun titleFromUrl(url: String): String = url
+        .substringBefore('?')
+        .trimEnd('/')
+        .substringAfterLast('/')
+        .replace('-', ' ')
+        .split(' ')
+        .joinToString(" ") { word -> word.replaceFirstChar { it.titlecase(Locale.ROOT) } }
+        .ifBlank { "Komiku" }
+
+    private fun String.slugify(): String = lowercase(Locale.ROOT)
+        .replace(NON_ALNUM_REGEX, "-")
+        .trim('-')
+
+    private fun baseUrl(): String = "https://$domain/"
+
+    private fun documentHeaders(referer: String): Headers = Headers.Builder()
+        .add(CommonHeaders.ACCEPT, HTML_ACCEPT)
+        .add(CommonHeaders.REFERER, referer)
+        .add(CommonHeaders.SEC_FETCH_DEST, "document")
+        .add(CommonHeaders.SEC_FETCH_MODE, "navigate")
+        .add(CommonHeaders.SEC_FETCH_SITE, "same-origin")
+        .add(CommonHeaders.UPGRADE_INSECURE_REQUESTS, "1")
+        .build()
+
+    private suspend fun getHtml(url: String, headers: Headers): Document {
+        val request = Request.Builder()
+            .url(url)
+            .headers(headers)
+            .tag(MangaSource::class.java, source)
+            .get()
+            .build()
+        return execute(request).parseHtml()
+    }
+
+    private suspend fun execute(request: Request): Response {
+        val response = context.httpClient.newCall(request).await()
+        if (response.code in 400..599) {
+            val exception = HttpStatusException(response.message, response.code, response.request.url.toString())
+            response.close()
+            throw exception
+        }
+        return response
+    }
+
+    private suspend fun fetchRemoteGenres(): Set<MangaTag> {
+        return try {
+            val url = "${baseUrl()}p/daftar-genre/"
+            val document = getHtml(url, documentHeaders(baseUrl()))
+            document.select("a[href*='/genre/']").mapNotNull { a ->
+                val title = a.text().trim().takeIf(String::isNotEmpty) ?: return@mapNotNull null
+                val key = a.attr("href")
+                    .substringAfter("/genre/")
+                    .substringBefore('/')
+                    .substringBefore('?')
+                    .takeIf(String::isNotBlank) ?: return@mapNotNull null
+                MangaTag(title, key, source)
+            }.toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
+    }
+
+    private fun fallbackTags(): Set<MangaTag> = FALLBACK_GENRES.mapTo(LinkedHashSet()) { (title, key) ->
+        MangaTag(title, key, source)
+    }
+
+    private companion object {
+        private const val MANGA_PATH = "manga"
+        private const val API_HOST = "api.komiku.org"
+        private const val HTML_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
+        private const val MANGA_LIST_SELECTOR = "article.ls2"
+        private const val SEARCH_CARD_SELECTOR = "div.bge"
+        private const val CHAPTER_SELECTOR = "table#Daftar_Chapter td.judulseries"
+        private const val PAGE_IMAGE_SELECTOR = "div#Baca_Komik img"
+
+        private val IMAGE_ATTRIBUTES = arrayOf(
+            "data-src",
+            "data-lazy-src",
+            "data-original",
+            "data-original-src",
+            "data-cfsrc",
+            "data-srcset",
+            "srcset",
+            "src",
+        )
+        private val WHITESPACE_REGEX = Regex("\\s+")
+        private val CHAPTER_NUMBER_REGEX = Regex("(?:chapter|chap|ch\\.?|episode|ep\\.?)\\s*([0-9]+(?:\\.[0-9]+)?)", RegexOption.IGNORE_CASE)
+        private val URL_CHAPTER_NUMBER_REGEX = Regex("-chapter-([0-9]+(?:\\.[0-9]+)?)", RegexOption.IGNORE_CASE)
+        private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
+        private val FALLBACK_GENRES = listOf(
+            "Action" to "action",
+            "Adventure" to "adventure",
+            "Comedy" to "comedy",
+            "Drama" to "drama",
+            "Ecchi" to "ecchi",
+            "Fantasy" to "fantasy",
+            "Harem" to "harem",
+            "Historical" to "historical",
+            "Horror" to "horror",
+            "Isekai" to "isekai",
+            "Josei" to "josei",
+            "Martial Arts" to "martial-arts",
+            "Mature" to "mature",
+            "Mystery" to "mystery",
+            "Psychological" to "psychological",
+            "Romance" to "romance",
+            "School Life" to "school-life",
+            "Sci-fi" to "sci-fi",
+            "Seinen" to "seinen",
+            "Shoujo" to "shoujo",
+            "Shounen" to "shounen",
+            "Slice of Life" to "slice-of-life",
+            "Sports" to "sports",
+            "Supernatural" to "supernatural",
+            "Thriller" to "thriller",
+            "Tragedy" to "tragedy",
+        )
+    }
+}

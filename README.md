@@ -2,7 +2,7 @@
 
 Plugin sumber manga Indonesia untuk aplikasi baca manga **Usagi** (dan aplikasi berbasis Kotatsu).
 
-Satu file `indosource.jar` berisi **11 sumber**:
+Satu file `indosource.jar` berisi **12 sumber**:
 
 | Sumber | Domain utama | Teknik |
 |---|---|---|
@@ -17,6 +17,7 @@ Satu file `indosource.jar` berisi **11 sumber**:
 | LumosKomik | 03.lumosgg.com | HTML (Astro SSR) |
 | MangaDex | api.mangadex.org | JSON API (Any Language / Multi-language) |
 | Asura Scans | asurascans.com | JSON API + Astro SSR (English) |
+| Komiku | komiku.org | HTML scraping (pustaka + api.komiku.org search) |
 
 Format plugin: **dual-format** agar kompatibel dengan semua versi app Usagi:
 - **tsuki-style** (`tsuki.MangaParserFactoryKt` + `tsuki.model.MangaParserSource`) — app versi tsuki (0.0.32-beta+ / 1.0.0-rc1+)
@@ -25,7 +26,7 @@ Format plugin: **dual-format** agar kompatibel dengan semua versi app Usagi:
 Struktur source:
 - `src/` — parser tsuki-style (package `org.koitharu.kotatsu.parsers.site.id`)
 - `src-legacy/` — parser org.koitharu-style (package `...site.id.legacy`)
-- `plugin/tsuki/` + `plugin/legacy/` — enum `MangaParserSource` + `MangaParserFactoryKt` (11 sumber)
+- `plugin/tsuki/` + `plugin/legacy/` — enum `MangaParserSource` + `MangaParserFactoryKt` (12 sumber)
 
 Di-dex dengan d8 (min API 24), berjalan di sandbox plugin aplikasi.
 

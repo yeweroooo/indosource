@@ -12,6 +12,7 @@ public enum class MangaParserSource(
     override val isBroken: Boolean,
 ) : MangaSource {
     MGKOMIK("MG Komik", "id", ContentType.MANGA, false),
+    KOMIKU("Komiku", "id", ContentType.MANGA, false),
     SHINIGAMI("Shinigami", "id", ContentType.MANGA, false),
     KIRYUU("Kiryuu", "id", ContentType.MANGA, false),
     APKOMIK("APKOMIK", "id", ContentType.MANGA, false),

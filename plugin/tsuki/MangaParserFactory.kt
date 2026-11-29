@@ -8,6 +8,7 @@ import org.koitharu.kotatsu.parsers.site.id.AsuraScansParser
 import org.koitharu.kotatsu.parsers.site.id.CosmicToonsParser
 import org.koitharu.kotatsu.parsers.site.id.IkiruParser
 import org.koitharu.kotatsu.parsers.site.id.KiryuuParser
+import org.koitharu.kotatsu.parsers.site.id.KomikuParser
 import org.koitharu.kotatsu.parsers.site.id.LumosKomikParser
 import org.koitharu.kotatsu.parsers.site.id.MGKomikParser
 import org.koitharu.kotatsu.parsers.site.id.MangaDexParser
@@ -19,6 +20,7 @@ public fun newParser(source: MangaParserSource, context: MangaLoaderContext): Ma
         MangaParserSource.MGKOMIK -> MGKomikParser(context)
         MangaParserSource.SHINIGAMI -> ShinigamiParser(context)
         MangaParserSource.KIRYUU -> KiryuuParser(context)
+        MangaParserSource.KOMIKU -> KomikuParser(context)
         MangaParserSource.APKOMIK -> ApKomikParser(context)
         MangaParserSource.IKIRU -> IkiruParser(context)
         MangaParserSource.COSMICTOONS -> CosmicToonsParser(context)
