@@ -138,7 +138,7 @@ public class ManhwaIndoParser(
         val coverUrl = document.selectFirst(".bm-series__cover img, .bm-poster img, .bm-cover img")
             ?.let(::imageFromElement)
             ?: manga.coverUrl
-        val state = parseState(document.select(".bm-chips a.bm-chip, .bm-series__status").text())
+        val state = parseState(document.select(".bm-chips a.bm-chip, .bm-badge--status, .bm-series__status").text())
         val chapters = document.select(CHAPTER_SELECTOR)
             .mapNotNull(::chapterFromElement)
             .sortedBy { it.number }
@@ -321,7 +321,7 @@ public class ManhwaIndoParser(
             val rawUrl = item.optString("url").takeIf(String::isNotBlank) ?: continue
             val relativeUrl = mangaRelativeUrl(rawUrl) ?: continue
             val title = item.optString("title").takeIf(String::isNotBlank) ?: titleFromUrl(relativeUrl)
-            val cover = item.optString("thumbnail").takeIf(String::isNotBlank)
+            val cover = secureImageUrl(item.optString("thumbnail").takeIf(String::isNotBlank))
             result.add(
                 Manga(
                     id = generateUid(source, relativeUrl),
@@ -429,9 +429,21 @@ public class ManhwaIndoParser(
         if (clean.startsWith("data:", ignoreCase = true)) return null
         if (clean.startsWith("//")) return "https:$clean"
         val base = baseUri.toHttpUrlOrNull()
-        return base?.resolve(clean)?.toString()
+        val resolved = base?.resolve(clean)?.toString()
             ?: clean.toHttpUrlOrNull()?.toString()
             ?: clean.takeIf { it.startsWith("http", ignoreCase = true) }
+        return secureImageUrl(resolved)
+    }
+
+    private fun secureImageUrl(url: String?): String? {
+        if (url == null) return null
+        // The site emits cleartext http:// image URLs; Android blocks those.
+        if (url.startsWith("http://", ignoreCase = true) &&
+            (url.contains("gmbr.pro", ignoreCase = true) || url.contains("manhwaindo", ignoreCase = true))
+        ) {
+            return "https://" + url.substring(7)
+        }
+        return url
     }
 
     private fun isLikelyPageImage(url: String): Boolean {
@@ -444,10 +456,14 @@ public class ManhwaIndoParser(
     }
 
     private fun mangaRelativeUrl(url: String): String? {
-        // Detail links look like /series/{slug}/ (absolute or relative); HttpUrl.parse
-        // cannot handle relative URLs, so split the path manually.
+        // Detail links look like /series/{slug}/ and may be absolute
+        // (https://www.manhwaindo.my/series/{slug}/) or relative.
         val path = url.substringBefore('?').substringBefore('#')
-        val segments = path.split('/').filter(String::isNotBlank)
+        val segments = if (path.startsWith("http", ignoreCase = true)) {
+            path.toHttpUrlOrNull()?.pathSegments?.filter(String::isNotBlank)
+        } else {
+            path.split('/').filter(String::isNotBlank)
+        } ?: return null
         if (segments.size != 2 || segments.first() != SERIES_PATH) return null
         return "/$SERIES_PATH/${segments[1]}/"
     }
