@@ -343,7 +343,13 @@ public class ManhwaIndoParser(
     }
 
     private fun chapterFromElement(element: Element): MangaChapter? {
-        val link = if (element.tagName().equals("a", ignoreCase = true)) element else element.selectFirst("a[href]") ?: return null
+        // The site also ships an Alpine <template> chapter list whose anchors use
+        // :href (no real href). Never call attrAsAbsoluteUrl on those empty links.
+        val link = when {
+            element.tagName().equals("a", ignoreCase = true) && element.hasAttr("href") -> element
+            else -> element.selectFirst("a[href]") ?: return null
+        }
+        if (link.attr("href").isBlank()) return null
         val absoluteUrl = link.attrAsAbsoluteUrl("href") ?: return null
         // Chapter pages live at the site root: /{slug}-chapter-{N}/
         val relativeUrl = absoluteUrl.substringBefore("?").toRelativeUrl(domain)
@@ -547,7 +553,7 @@ public class ManhwaIndoParser(
         private const val SERIES_PATH = "series"
         private const val HTML_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
         private const val MANGA_LIST_SELECTOR = "ul.bm-grid li.bm-card-wrap"
-        private const val CHAPTER_SELECTOR = "ul.bm-chlist a.bm-chitem"
+        private const val CHAPTER_SELECTOR = "ul.bm-chlist a.bm-chitem[href]"
         private const val PAGE_IMAGE_SELECTOR = ".reader-area img"
 
         private val IMAGE_ATTRIBUTES = arrayOf(
