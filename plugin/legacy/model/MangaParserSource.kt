@@ -24,4 +24,5 @@ public enum class MangaParserSource(
     ASURASCANS("Asura Scans", "en", ContentType.MANGA, false),
     MANHWAINDO("ManhwaIndo", "id", ContentType.MANGA, false),
     SEKTEKOMIK("SekteKomik", "id", ContentType.MANGA, false),
+    VORATOON("VoraToon", "id", ContentType.MANGA, false),
 }

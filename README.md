@@ -2,7 +2,7 @@
 
 Plugin sumber manga Indonesia untuk aplikasi baca manga **Usagi** (dan aplikasi berbasis Kotatsu).
 
-Satu file `indosource.jar` berisi **13 sumber**:
+Satu file `indosource.jar` berisi **14 sumber**:
 
 | Sumber | Domain utama | Teknik |
 |---|---|---|
@@ -19,6 +19,7 @@ Satu file `indosource.jar` berisi **13 sumber**:
 | Komiku | komiku.org | HTML scraping (api.komiku.org listing + search, pagination per halaman) |
 | ManhwaIndo | www.manhwaindo.my | HTML + admin-ajax search JSON |
 | SekteKomik | sektekomik.id | HTML scraping (Cloudflare challenge — perlu Cronet) |
+| VoraToon | 13.voratoon.com | Next.js SSR RSC JSON + linktree auto-resolve (voratoon.id) + CDN Referer header |
 
 Format plugin: **dual-format** agar kompatibel dengan semua versi app Usagi:
 - **tsuki-style** (`tsuki.MangaParserFactoryKt` + `tsuki.model.MangaParserSource`) — app versi tsuki (0.0.32-beta+ / 1.0.0-rc1+)
@@ -27,7 +28,7 @@ Format plugin: **dual-format** agar kompatibel dengan semua versi app Usagi:
 Struktur source:
 - `src/` — parser tsuki-style (package `org.koitharu.kotatsu.parsers.site.id`)
 - `src-legacy/` — parser org.koitharu-style (package `...site.id.legacy`)
-- `plugin/tsuki/` + `plugin/legacy/` — enum `MangaParserSource` + `MangaParserFactoryKt` (13 sumber)
+- `plugin/tsuki/` + `plugin/legacy/` — enum `MangaParserSource` + `MangaParserFactoryKt` (14 sumber)
 
 Di-dex dengan d8 (min API 24), berjalan di sandbox plugin aplikasi.
 
