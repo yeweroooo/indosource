@@ -11,6 +11,7 @@ import org.koitharu.kotatsu.parsers.site.id.KiryuuParser
 import org.koitharu.kotatsu.parsers.site.id.KomikuParser
 import org.koitharu.kotatsu.parsers.site.id.LumosKomikParser
 import org.koitharu.kotatsu.parsers.site.id.MGKomikParser
+import org.koitharu.kotatsu.parsers.site.id.MangaDexParser
 import org.koitharu.kotatsu.parsers.site.id.ManhwaIndoParser
 import org.koitharu.kotatsu.parsers.site.id.SekteKomikParser
 import org.koitharu.kotatsu.parsers.site.id.ShinigamiParser
@@ -33,6 +34,7 @@ public fun newParser(source: MangaParserSource, context: MangaLoaderContext): Ma
         MangaParserSource.MANHWAINDO -> ManhwaIndoParser(context)
         MangaParserSource.SEKTEKOMIK -> SekteKomikParser(context)
         MangaParserSource.VORATOON -> VoratoonParser(context)
+        MangaParserSource.MANGADEX -> MangaDexParser(context)
     }
     check(parser.source == source) {
         "Cannot instantiate manga parser: ${source.name} mapped to ${parser.source}"

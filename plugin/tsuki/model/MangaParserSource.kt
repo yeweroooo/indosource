@@ -24,4 +24,5 @@ public enum class MangaParserSource(
     MANHWAINDO("ManhwaIndo", "id", ContentType.MANGA, false),
     SEKTEKOMIK("SekteKomik", "id", ContentType.MANGA, false),
     VORATOON("VoraToon", "id", ContentType.MANGA, false),
+    MANGADEX("MangaDex", "all", ContentType.MANGA, false),
 }
