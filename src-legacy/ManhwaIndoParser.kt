@@ -162,6 +162,7 @@ public class ManhwaIndoParser(
         val chapterUrl = chapter.url.toAbsoluteUrl(domain)
         val document = getHtml(chapterUrl, documentHeaders(chapterUrl))
         val images = document.select(PAGE_IMAGE_SELECTOR)
+            .filter { it.closest(".bm-slot, .klan") == null }
             .mapNotNull(::imageFromElement)
             .filter(::isLikelyPageImage)
             .distinct()
@@ -455,7 +456,15 @@ public class ManhwaIndoParser(
     private fun isLikelyPageImage(url: String): Boolean {
         val lower = url.lowercase(Locale.ROOT)
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
-        if (lower.contains("banner") || lower.contains("logo") || lower.contains("avatar") || lower.contains("ads")) {
+        val parsed = url.toHttpUrlOrNull()
+        val host = parsed?.host?.lowercase(Locale.ROOT).orEmpty()
+        if (host.contains("88cdn.cloud") || host == "upload.gmbr.pro") {
+            return false
+        }
+        // Check only the filename with token boundaries so paths like /uploads/
+        // (contains "ads") or manga slugs (e.g. "avatar", "banner") are not rejected.
+        val fileName = parsed?.pathSegments?.lastOrNull()?.lowercase(Locale.ROOT).orEmpty()
+        if (AD_FILENAME_REGEX.containsMatchIn(fileName)) {
             return false
         }
         return true
@@ -567,6 +576,7 @@ public class ManhwaIndoParser(
             "src",
         )
         private val WHITESPACE_REGEX = Regex("\\s+")
+        private val AD_FILENAME_REGEX = Regex("(^|[^a-z0-9])(ads|iklan|banner|logo|avatar)([^a-z0-9]|$)")
         private val CHAPTER_NUMBER_REGEX = Regex("(?:chapter|chap|ch\\.?|episode|ep\\.?)\\s*([0-9]+(?:\\.[0-9]+)?)", RegexOption.IGNORE_CASE)
         private val URL_CHAPTER_NUMBER_REGEX = Regex("-chapter-([0-9]+(?:\\.[0-9]+)?)", RegexOption.IGNORE_CASE)
         private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
