@@ -125,8 +125,13 @@ public class KomikuParser(
         val tags = parseDetailTags(document)
         val description = document.selectFirst("p.desc")?.textOrNull()
             ?: document.selectFirst(".sinopsis")?.textOrNull()
-        val coverUrl = document.selectFirst("div.thumb img, img.lazy, .cover img")
-            ?.let(::imageFromElement)
+        val coverUrl = document.selectFirst("meta[property=og:image]")
+            ?.attrOrNull("content")
+            ?.takeIf { it.startsWith("http", ignoreCase = true) }
+            ?: document.selectFirst("section#Informasi div.ims img, img[itemprop=image]")
+                ?.let(::imageFromElement)
+            ?: document.selectFirst("div.thumb img, .cover img")
+                ?.let(::imageFromElement)
             ?: manga.coverUrl
         val state = parseState(document.select("div.infox .spe span")
             .firstOrNull { it.text().contains("Status", ignoreCase = true) }
@@ -153,17 +158,11 @@ public class KomikuParser(
     override suspend fun getPages(chapter: MangaChapter): List<MangaPage> {
         val chapterUrl = chapter.url.toAbsoluteUrl(domain)
         val document = getHtml(chapterUrl, documentHeaders(chapterUrl))
-        // Images carry a numeric id attribute that defines the reading order.
-        val images = document.select(PAGE_IMAGE_SELECTOR)
-            .mapNotNull { img ->
-                val url = imageFromElement(img) ?: return@mapNotNull null
-                val order = img.attr("id").toIntOrNull() ?: Int.MAX_VALUE
-                order to url
-            }
-            .sortedBy { it.first }
-            .map { it.second }
-            .filter(::isLikelyPageImage)
-            .distinct()
+        // Real pages carry a numeric id (and "gambar N" alt); promos/ads inside
+        // #Baca_Komik have neither, so prefer marked images and only fall back
+        // to every image when a chapter has no markers at all.
+        val images = selectPageImages(document, requireComicMarker = true)
+            .ifEmpty { selectPageImages(document, requireComicMarker = false) }
 
         return images.mapIndexed { index, url ->
             MangaPage(
@@ -250,6 +249,7 @@ public class KomikuParser(
     private fun searchApiUrl(query: String): String {
         return "https://$API_HOST/".toHttpUrl().newBuilder()
             .addQueryParameter("s", query)
+            .addQueryParameter("post_type", "manga")
             .build()
             .toString()
     }
@@ -421,9 +421,34 @@ public class KomikuParser(
             ?: clean.takeIf { it.startsWith("http", ignoreCase = true) }
     }
 
+    private fun selectPageImages(document: Document, requireComicMarker: Boolean): List<String> =
+        document.select(PAGE_IMAGE_SELECTOR)
+            .mapNotNull { img ->
+                val url = imageFromElement(img) ?: return@mapNotNull null
+                if (requireComicMarker && !isComicPageImage(img)) return@mapNotNull null
+                val order = img.attr("id").toIntOrNull() ?: Int.MAX_VALUE
+                order to url
+            }
+            .sortedBy { it.first }
+            .map { it.second }
+            .filter(::isLikelyPageImage)
+            .distinct()
+
+    private fun isComicPageImage(img: Element): Boolean {
+        if (img.attrOrNull("id")?.toIntOrNull() != null) return true
+        return img.attr("alt").contains("gambar", ignoreCase = true)
+    }
+
     private fun isLikelyPageImage(url: String): Boolean {
         val lower = url.lowercase(Locale.ROOT)
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+        if (lower.contains("/asset/img/") ||
+            lower.contains("promoindo") ||
+            lower.contains("opening.webp") ||
+            lower.contains("lazy.jpg")
+        ) {
+            return false
+        }
         if (lower.contains("banner") || lower.contains("logo") || lower.contains("avatar") || lower.contains("ads")) {
             return false
         }
