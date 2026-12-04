@@ -116,7 +116,14 @@ public class KomikuParser(
 
     override suspend fun getDetails(manga: Manga): Manga {
         val mangaUrl = manga.url.toAbsoluteUrl(domain).substringBefore("?").removeSuffix("/")
-        val document = getHtml(mangaUrl, documentHeaders(mangaUrl))
+        val document = try {
+            getHtml(mangaUrl, documentHeaders(mangaUrl))
+        } catch (e: HttpStatusException) {
+            if (e.statusCode != 404) throw e
+            val fallback = findByTitle(manga.title) ?: throw e
+            if (fallback.url == manga.url) throw e
+            return getDetails(fallback)
+        }
 
         val title = document.selectFirst("h1")
             ?.textOrNull()
@@ -125,14 +132,16 @@ public class KomikuParser(
         val tags = parseDetailTags(document)
         val description = document.selectFirst("p.desc")?.textOrNull()
             ?: document.selectFirst(".sinopsis")?.textOrNull()
-        val coverUrl = document.selectFirst("meta[property=og:image]")
-            ?.attrOrNull("content")
-            ?.takeIf { it.startsWith("http", ignoreCase = true) }
-            ?: document.selectFirst("section#Informasi div.ims img, img[itemprop=image]")
-                ?.let(::imageFromElement)
-            ?: document.selectFirst("div.thumb img, .cover img")
-                ?.let(::imageFromElement)
-            ?: manga.coverUrl
+        val coverUrl = portraitCover(
+            document.selectFirst("meta[property=og:image]")
+                ?.attrOrNull("content")
+                ?.takeIf { it.startsWith("http", ignoreCase = true) }
+                ?: document.selectFirst("section#Informasi div.ims img, img[itemprop=image]")
+                    ?.let(::imageFromElement)
+                ?: document.selectFirst("div.thumb img, .cover img")
+                    ?.let(::imageFromElement)
+                ?: manga.coverUrl,
+        )
         val state = parseState(document.select("div.infox .spe span")
             .firstOrNull { it.text().contains("Status", ignoreCase = true) }
             ?.text())
@@ -201,9 +210,15 @@ public class KomikuParser(
     override suspend fun resolveLink(link: HttpUrl): Manga? {
         if (!link.host.endsWith(domain, ignoreCase = true)) return null
         val segments = link.pathSegments.filter(String::isNotBlank)
-        if (segments.size != 2 || segments.first() != MANGA_PATH) return null
+        val mangaSlug = when {
+            segments.size == 2 && segments.first() == MANGA_PATH -> segments[1]
+            // Chapter links live at the site root: /{slug}-chapter-{N}/
+            segments.size == 1 && segments.first().contains("-chapter-") ->
+                segments.first().substringBefore("-chapter-")
+            else -> null
+        } ?: return null
 
-        val relativeUrl = "/$MANGA_PATH/${segments[1]}/"
+        val relativeUrl = "/$MANGA_PATH/$mangaSlug/"
         val seed = Manga(
             id = generateUid(source, relativeUrl),
             title = titleFromUrl(relativeUrl),
@@ -232,9 +247,12 @@ public class KomikuParser(
     }
 
     private fun browseUrl(page: Int, order: SortOrder, filter: MangaListFilter): String {
-        val builder = "${baseUrl()}pustaka/".toHttpUrl().newBuilder()
-            .addQueryParameter("orderby", orderByQuery(order))
-            .addQueryParameter("page", page.toString())
+        val builder = if (page <= 1) {
+            "https://$API_HOST/manga/".toHttpUrl().newBuilder()
+        } else {
+            "https://$API_HOST/manga/page/$page/".toHttpUrl().newBuilder()
+        }
+        builder.addQueryParameter("orderby", orderByQuery(order))
 
         filter.types.firstNotNullOfOrNull(::typeToSite)
             ?.let { builder.addQueryParameter("tipe", it) }
@@ -278,33 +296,17 @@ public class KomikuParser(
     }
 
     private fun parseMangaList(document: Document): List<Manga> {
-        return document.select(MANGA_LIST_SELECTOR).mapNotNull(::parseMangaCard)
+        return document.select("$MANGA_LIST_SELECTOR, $SEARCH_CARD_SELECTOR").mapNotNull(::parseCard)
     }
 
     private fun parseSearchList(document: Document): List<Manga> {
-        return document.select(SEARCH_CARD_SELECTOR).mapNotNull { card ->
-            val link = card.selectFirst("h3 a[href]") ?: return@mapNotNull null
-            val relativeUrl = mangaRelativeUrl(link.attr("href")) ?: return@mapNotNull null
-            val title = link.textOrNull() ?: titleFromUrl(relativeUrl)
-            Manga(
-                id = generateUid(source, relativeUrl),
-                title = title,
-                altTitles = emptySet(),
-                url = relativeUrl,
-                publicUrl = relativeUrl.toAbsoluteUrl(domain),
-                rating = RATING_UNKNOWN,
-                contentRating = sourceContentRating,
-                coverUrl = card.selectFirst("img")?.let(::imageFromElement),
-                tags = emptySet(),
-                state = null,
-                authors = emptySet(),
-                source = source,
-            )
-        }
+        return document.select(SEARCH_CARD_SELECTOR).mapNotNull(::parseCard)
     }
 
-    private fun parseMangaCard(element: Element): Manga? {
+    private fun parseCard(element: Element): Manga? {
+        // article.ls2 nests <h3><a>, while div.bge nests <a><h3>.
         val linkElement = element.selectFirst("h3 a[href]")
+            ?: element.selectFirst("a[href]:has(h3)")
             ?: element.select("a[href]").firstOrNull { mangaRelativeUrl(it.attr("href")) != null }
             ?: return null
         val relativeUrl = mangaRelativeUrl(linkElement.attr("href")) ?: return null
@@ -312,7 +314,7 @@ public class KomikuParser(
         val title = linkElement.textOrNull()
             ?: element.selectFirst("img")?.attrOrNull("alt")
             ?: titleFromUrl(relativeUrl)
-        val cover = element.selectFirst("img")?.let(::imageFromElement)
+        val cover = portraitCover(element.selectFirst("img")?.let(::imageFromElement))
 
         return Manga(
             id = generateUid(source, relativeUrl),
@@ -425,7 +427,7 @@ public class KomikuParser(
         document.select(PAGE_IMAGE_SELECTOR)
             .mapNotNull { img ->
                 val url = imageFromElement(img) ?: return@mapNotNull null
-                if (requireComicMarker && !isComicPageImage(img)) return@mapNotNull null
+                if (requireComicMarker && !isComicPageImage(img, url)) return@mapNotNull null
                 val order = img.attr("id").toIntOrNull() ?: Int.MAX_VALUE
                 order to url
             }
@@ -434,9 +436,12 @@ public class KomikuParser(
             .filter(::isLikelyPageImage)
             .distinct()
 
-    private fun isComicPageImage(img: Element): Boolean {
+    private fun isComicPageImage(img: Element, url: String): Boolean {
         if (img.attrOrNull("id")?.toIntOrNull() != null) return true
-        return img.attr("alt").contains("gambar", ignoreCase = true)
+        if (img.attr("alt").contains("gambar", ignoreCase = true)) return true
+        // Real pages are served from the image CDN; promos come from komiku.org/asset.
+        val lower = url.lowercase(Locale.ROOT)
+        return lower.contains("img.komiku.org") || lower.contains("/upload")
     }
 
     private fun isLikelyPageImage(url: String): Boolean {
@@ -456,10 +461,14 @@ public class KomikuParser(
     }
 
     private fun mangaRelativeUrl(url: String): String? {
-        // Card links are relative (/manga/{slug}/); HttpUrl.parse cannot handle
-        // relative URLs, so split the path manually.
+        // Card links may be relative (/manga/{slug}/) or absolute
+        // (https://komiku.org/manga/{slug}/); normalize both.
         val path = url.substringBefore('?').substringBefore('#')
-        val segments = path.split('/').filter(String::isNotBlank)
+        val segments = if (path.startsWith("http", ignoreCase = true)) {
+            path.toHttpUrlOrNull()?.pathSegments?.filter(String::isNotBlank)
+        } else {
+            path.split('/').filter(String::isNotBlank)
+        } ?: return null
         if (segments.size != 2 || segments.first() != MANGA_PATH) return null
         return "/$MANGA_PATH/${segments[1]}/"
     }
@@ -524,6 +533,32 @@ public class KomikuParser(
         } catch (e: Exception) {
             emptySet()
         }
+    }
+
+    private suspend fun findByTitle(title: String): Manga? {
+        if (title.isBlank()) return null
+        val url = "https://$API_HOST/".toHttpUrl().newBuilder()
+            .addQueryParameter("s", title)
+            .addQueryParameter("post_type", "manga")
+            .build()
+            .toString()
+        val document = getHtml(url, documentHeaders(baseUrl()))
+        val cards = document.select(SEARCH_CARD_SELECTOR).mapNotNull(::parseCard)
+        return cards.firstOrNull { it.title.equals(title, ignoreCase = true) }
+            ?: cards.firstOrNull { it.title.contains(title, ignoreCase = true) }
+            ?: cards.firstOrNull()
+    }
+
+    private fun portraitCover(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val query = url.substringAfter('?', "")
+        if (query.isEmpty()) return url
+        // The site crops the portrait cover with ?resize=W,H / ?quality=.. / ?w=..
+        // Strip those params to get the full portrait image (avoids zoom/crop).
+        val cropped = query.split('&').any { part ->
+            part.startsWith("resize=") || part.startsWith("quality=") || part.startsWith("w=")
+        }
+        return if (cropped) url.substringBefore('?') else url
     }
 
     private fun fallbackTags(): Set<MangaTag> = FALLBACK_GENRES.mapTo(LinkedHashSet()) { (title, key) ->

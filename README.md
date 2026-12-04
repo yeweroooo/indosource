@@ -16,7 +16,7 @@ Satu file `indosource.jar` berisi **13 sumber**:
 | Ainz Scans | v3.ainzscans01.com | JSON API |
 | LumosKomik | 03.lumosgg.com | HTML (Astro SSR) |
 | Asura Scans | asurascans.com | JSON API + Astro SSR (English) |
-| Komiku | komiku.org | HTML scraping (pustaka + api.komiku.org search) |
+| Komiku | komiku.org | HTML scraping (api.komiku.org listing + search, pagination per halaman) |
 | ManhwaIndo | www.manhwaindo.my | HTML + admin-ajax search JSON |
 | SekteKomik | sektekomik.id | HTML scraping (Cloudflare challenge — perlu Cronet) |
 
