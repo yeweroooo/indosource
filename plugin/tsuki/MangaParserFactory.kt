@@ -16,6 +16,7 @@ import org.koitharu.kotatsu.parsers.site.id.ManhwaIndoParser
 import org.koitharu.kotatsu.parsers.site.id.SekteKomikParser
 import org.koitharu.kotatsu.parsers.site.id.ShinigamiParser
 import org.koitharu.kotatsu.parsers.site.id.VoratoonParser
+import org.koitharu.kotatsu.parsers.site.id.WeebCentralParser
 import org.koitharu.kotatsu.parsers.site.id.WestmangaParser
 
 public fun newParser(source: MangaParserSource, context: MangaLoaderContext): MangaParser {
@@ -35,6 +36,7 @@ public fun newParser(source: MangaParserSource, context: MangaLoaderContext): Ma
         MangaParserSource.SEKTEKOMIK -> SekteKomikParser(context)
         MangaParserSource.VORATOON -> VoratoonParser(context)
         MangaParserSource.MANGADEX -> MangaDexParser(context)
+        MangaParserSource.WEEBCENTRAL -> WeebCentralParser(context)
     }
     check(parser.source == source) {
         "Cannot instantiate manga parser: ${source.name} mapped to ${parser.source}"
